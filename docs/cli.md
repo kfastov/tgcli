@@ -264,6 +264,9 @@ Update available: tgcli 2.2.5 -> 2.3.0. Run `brew update && brew upgrade tgcli` 
 - messages search <query> [--chat] [--topic] [--source] [--after] [--before] [--before-id N] [--after-id N] [--tag] [--regex] [--limit]
 - messages show --chat <id> --id <msgId> [--source]
 - messages context --chat <id> --id <msgId> [--before N] [--after N] [--source]
+- messages watch [--chat <id|username>...] [--regex <pattern>] [--case-sensitive]
+  - Prints each new message as it arrives until Ctrl-C/SIGTERM (or `--timeout`). With `--json`, one JSON object per line, shaped like a `messages list --json` item; status and reconnect notes go to stderr.
+  - Runs on the server, starting it if needed. The server streams over `POST /control/watch` and ends the stream when it shuts down; the CLI then reconnects, to the chat ids it resolved the first time. While a watch is open the server does not idle-exit, and a dev server watched by a CLI of its own version counts as in use.
 
 ### Pagination
 

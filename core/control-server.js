@@ -6,6 +6,14 @@ import { readJsonBody, sendJson } from './http-util.js';
 import { OPERATIONS } from './operations.js';
 import { SendCommandError } from './send-utils.js';
 import { isChatId } from './chat-key.js';
+import {
+  compileWatchFilter,
+  createMessageWatches,
+  toWatchMessage,
+  WATCH_HEARTBEAT_MS,
+  WATCH_PATH,
+  WatchRequestError,
+} from './message-watch.js';
 
 export const CONTROL_FILE = 'control.json';
 export const CONTROL_TOKEN_HEADER = 'x-tgcli-control-token';
@@ -62,9 +70,10 @@ export function hasQueuedJobs(jobCounts) {
 }
 
 // Pure idle predicate, shared by the server idle monitor and its unit tests.
-// Idle = no queued/in-flight jobs AND no watched channels AND control API has
-// been quiet longer than the configured window.
-export function isIdle({ jobCounts, watchedCount, lastActivityAt, now, idleExitMs }) {
+// Idle = no queued/in-flight jobs AND no watched channels AND no open
+// `messages watch` stream AND control API has been quiet longer than the
+// configured window.
+export function isIdle({ jobCounts, watchedCount, messageWatchCount, lastActivityAt, now, idleExitMs }) {
   if (!Number.isFinite(idleExitMs) || idleExitMs <= 0) {
     return false;
   }
@@ -72,6 +81,9 @@ export function isIdle({ jobCounts, watchedCount, lastActivityAt, now, idleExitM
     return false;
   }
   if ((watchedCount ?? 0) > 0) {
+    return false;
+  }
+  if ((messageWatchCount ?? 0) > 0) {
     return false;
   }
   return now - lastActivityAt > idleExitMs;
@@ -99,9 +111,12 @@ export function isIdle({ jobCounts, watchedCount, lastActivityAt, now, idleExitM
  * @param {Function} [deps.now]        Clock in ms, for tests.
  * @param {string} [deps.root]         Directory the server's code runs from.
  * @param {object} [deps.stats]       ServerStats the server counts into.
+ * @param {number} [deps.watchHeartbeatMs] Heartbeat interval of message watches.
  *
  * The handler's inFlight() counts the requests it is still answering, other
- * than pings and shutdowns, so a shutdown can let them finish.
+ * than pings, shutdowns and message watches, so a shutdown can let them finish.
+ * messageWatchCount() counts the open message watches, and closeMessageWatches()
+ * ends them, telling each client why.
  */
 export function createControlRequestHandler({
   service,
@@ -116,10 +131,16 @@ export function createControlRequestHandler({
   now = Date.now,
   root = null,
   stats,
+  watchHeartbeatMs = WATCH_HEARTBEAT_MS,
 }) {
   // The CLI that started this server ran its version, so the clock starts now.
   let ownClientAt = now();
   let inFlight = 0;
+  const watches = createMessageWatches({
+    subscribe: (listener) => service.onNewMessage(listener),
+    toMessage: (message) => toWatchMessage(warmServices.telegramClient, message),
+    heartbeatMs: watchHeartbeatMs,
+  });
 
   // A chat given by username finds the jobs and chats under its id. These requests
   // were answered from the archive alone before, so the archive and the peer cache are
@@ -193,8 +214,10 @@ export function createControlRequestHandler({
           version,
           startedAt,
           jobs: service.getJobCounts(),
-          ownClientIdleMs: Math.max(0, now() - ownClientAt),
+          // A CLI of this version watching messages is using the server right now.
+          ownClientIdleMs: watches.hasOwnClient() ? 0 : Math.max(0, now() - ownClientAt),
           inFlight,
+          messageWatches: watches.size(),
           root,
         });
       } catch (error) {
@@ -203,7 +226,10 @@ export function createControlRequestHandler({
       return;
     }
 
-    const counted = url.pathname !== '/control/shutdown';
+    // A watch lasts until its client goes, so a shutdown ends it instead of waiting,
+    // and it does not keep a newer CLI from replacing the server: the client
+    // reconnects to the new one.
+    const counted = url.pathname !== '/control/shutdown' && url.pathname !== WATCH_PATH;
     if (counted) {
       inFlight += 1;
     }
@@ -214,6 +240,67 @@ export function createControlRequestHandler({
         inFlight -= 1;
       }
     }
+  }
+
+  // POST /control/watch { chats?, regex?, caseInsensitive?, since? }: streams new
+  // messages, see core/message-watch.js.
+  async function serveMessageWatch(req, res) {
+    if (typeof service.onNewMessage !== 'function' || !warmServices?.telegramClient) {
+      sendJson(res, 501, { error: 'Message watch is not available on this server' });
+      return;
+    }
+    const body = await readJsonBody(req);
+    const chats = Array.isArray(body?.chats) ? body.chats.filter((chat) => String(chat ?? '').trim() !== '') : [];
+    const filterArgs = {
+      regex: body?.regex ?? null,
+      caseInsensitive: body?.caseInsensitive !== false,
+      since: body?.since ?? null,
+    };
+    try {
+      compileWatchFilter(filterArgs);
+    } catch (error) {
+      if (error instanceof WatchRequestError) {
+        sendJson(res, 400, { error: error.message });
+        return;
+      }
+      throw error;
+    }
+    const ownClient = req.headers[CONTROL_CLIENT_VERSION_HEADER] === version;
+    // Listening starts before the login, which hands out what the server missed.
+    const watch = watches.open(res, {
+      ownClient,
+      onClose: () => {
+        if (ownClient) {
+          ownClientAt = now();
+        }
+        console.log(`[watch] Message watch closed (${watches.size()} open).`);
+      },
+    });
+    let channelIds;
+    try {
+      if (typeof ensureLogin === 'function') {
+        await ensureLogin();
+      }
+      // Telegram's word, as for live reads: a stored username can be stale.
+      channelIds = [];
+      for (const chat of chats) {
+        channelIds.push(await service.resolveChatKey(chat));
+      }
+    } catch (error) {
+      watch.cancel();
+      if (res.headersSent) {
+        return;
+      }
+      if (error?.code === 'CHAT_NOT_FOUND') {
+        sendJson(res, 400, { error: error.message });
+        return;
+      }
+      throw error;
+    }
+    if (!watch.start(compileWatchFilter({ ...filterArgs, channelIds }), { chats: channelIds, pid, version })) {
+      return;
+    }
+    console.log(`[watch] Message watch opened for ${channelIds.length ? `chats ${channelIds.join(', ')}` : 'all chats'}${filterArgs.regex ? ' with a regex' : ''} (${watches.size()} open).`);
   }
 
   async function routeRequest(req, res, url) {
@@ -301,6 +388,11 @@ export function createControlRequestHandler({
         return;
       }
 
+      if (req.method === 'POST' && url.pathname === WATCH_PATH) {
+        await serveMessageWatch(req, res);
+        return;
+      }
+
       if (req.method === 'POST' && url.pathname === '/control/invoke') {
         const body = await readJsonBody(req);
         const op = body?.op;
@@ -384,5 +476,7 @@ export function createControlRequestHandler({
   }
 
   handleControlRequest.inFlight = () => inFlight;
+  handleControlRequest.messageWatchCount = () => watches.size();
+  handleControlRequest.closeMessageWatches = (reason) => watches.closeAll(reason);
   return handleControlRequest;
 }
