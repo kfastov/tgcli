@@ -24,6 +24,7 @@ import {
   invoke,
   pingServer,
   readControlFile,
+  reconnectServer,
   restartServer,
   retryBackfill,
   ServerUnavailableError,
@@ -340,6 +341,38 @@ describe('ensureServer', () => {
     global.fetch.mockResolvedValue(jsonResponse(200, { ok: true, pid: 99 }));
     const result = await ensureServer(storeDir, {});
     expect(result).toMatchObject({ ok: true, pid: 99 });
+  });
+});
+
+describe('reconnectServer', () => {
+  const PACKAGE_ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+  it('takes the server that runs, though ensureServer would replace it, and starts none', async () => {
+    // A commit in this checkout since the watch started: the server runs the code on
+    // disk, under a version the watch does not know.
+    writeControl({ pid: 9, port: 8765, token: 'secret', startedAt: 's', version: '999.0.0-dev+abc1234', autoStarted: true });
+    global.fetch.mockResolvedValue(jsonResponse(200, { ok: true, pid: 9, version: '999.0.0-dev+abc1234', jobs: {}, inFlight: 0, root: PACKAGE_ROOT }));
+
+    await expect(reconnectServer(storeDir)).resolves.toMatchObject({ pid: 9 });
+
+    expect(global.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/control/ping']);
+    expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it('waits for the server someone else is starting instead of starting one beside it', async () => {
+    writeControl({ pid: 77, port: 8765, token: 'secret', startedAt: 's' });
+    let pings = 0;
+    global.fetch.mockImplementation(() => {
+      pings += 1;
+      return pings < 3
+        ? Promise.reject(new TypeError('fetch failed'))
+        : Promise.resolve(jsonResponse(200, { ok: true, pid: 77, version: CLI_VERSION }));
+    });
+
+    await expect(reconnectServer(storeDir)).resolves.toMatchObject({ pid: 77 });
+
+    expect(pings).toBe(3);
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 });
 

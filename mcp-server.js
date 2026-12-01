@@ -1848,6 +1848,7 @@ if (IDLE_EXIT_MS > 0) {
     const idle = isIdle({
       jobCounts: messageSyncService.getJobCounts(),
       watchedCount: messageSyncService.getWatchedChannelCount(),
+      messageWatchCount: controlHandler?.messageWatchCount() ?? 0,
       lastActivityAt: lastControlActivityAt,
       now: Date.now(),
       idleExitMs: IDLE_EXIT_MS,
@@ -1896,7 +1897,13 @@ async function runShutdown(reason) {
 
   if (controlServer) {
     // Take no new connections, let the requests other CLIs are waiting on finish,
-    // then drop what is left.
+    // then drop what is left. Message watches end at once, telling their CLIs to
+    // reconnect.
+    const watchCount = controlHandler?.messageWatchCount() ?? 0;
+    if (watchCount > 0) {
+      console.log(`[shutdown] ending ${watchCount} message watch(es)`);
+      controlHandler.closeMessageWatches("shutting down");
+    }
     const closingServer = controlServer;
     controlServer = null;
     closingServer.close(() => {

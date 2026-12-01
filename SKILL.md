@@ -102,6 +102,7 @@ tgcli channels list --limit 10 --json
 ## Notes
 
 - Use `--source live|archive|both` when listing or searching messages.
+- To react to new messages instead of polling, run `tgcli --json messages watch --chat @channel [--regex <pattern>]`: one JSON line per new message on stdout until killed.
 - `--json` is best for AI/tooling pipelines.
 - `send` commands time out after `30s` by default so they never hang on a stuck connection. Override with `--timeout 5m` or disable with `--timeout 0`. Long-running commands (`backfill`, `--follow`, `server`) are unbounded by default.
 - `backfill` is the canonical archive command; `sync` (and `channels sync --enable/--disable`) keep working as aliases. Prefer `channels watch`/`channels unwatch` to subscribe/unsubscribe a chat.

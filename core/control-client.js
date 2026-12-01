@@ -26,6 +26,7 @@ import {
 } from './control-server.js';
 import { SendCommandError } from './send-utils.js';
 import { compareVersions, isDevVersion, readVersion } from './version.js';
+import { readNdjson, WATCH_PATH, WatchRequestError } from './message-watch.js';
 
 // Path to this package's CLI, used to (re)spawn `tgcli server`.
 const CLI_ENTRYPOINT = fileURLToPath(new URL('../cli.js', import.meta.url));
@@ -111,14 +112,19 @@ function controlUrl(control, pathname) {
   return `http://127.0.0.1:${control.port}${pathname}`;
 }
 
-async function controlFetch(control, pathname, { method = 'GET', body, timeoutMs } = {}) {
+function controlHeaders(control, { json = false } = {}) {
   const headers = {
     [CONTROL_TOKEN_HEADER]: control.token,
     [CONTROL_CLIENT_VERSION_HEADER]: CLI_VERSION,
   };
-  if (body !== undefined) {
+  if (json) {
     headers['Content-Type'] = 'application/json';
   }
+  return headers;
+}
+
+async function controlFetch(control, pathname, { method = 'GET', body, timeoutMs } = {}) {
+  const headers = controlHeaders(control, { json: body !== undefined });
   const signal = Number.isFinite(timeoutMs) ? AbortSignal.timeout(timeoutMs) : undefined;
   const res = await fetch(controlUrl(control, pathname), {
     method,
@@ -302,6 +308,47 @@ export async function invoke(storeDir, { op, args, timeoutMs, quiet } = {}) {
   return json?.result;
 }
 
+// POST /control/watch → the stream's events (see core/message-watch.js), until
+// signal aborts or the server goes. An unreachable server is a
+// ServerUnavailableError; a watch the server refuses, or one that predates watch,
+// a WatchRequestError.
+export async function openMessageWatch(storeDir, { chats, regex, caseInsensitive, since, signal } = {}) {
+  const control = readControlFile(storeDir);
+  if (!control?.port || !control?.token) {
+    throw new ServerUnavailableError('No tgcli server is running.');
+  }
+  let res;
+  try {
+    res = await fetch(controlUrl(control, WATCH_PATH), {
+      method: 'POST',
+      headers: controlHeaders(control, { json: true }),
+      body: JSON.stringify({ chats, regex, caseInsensitive, since }),
+      signal,
+    });
+  } catch (error) {
+    if (isFetchConnectionFailure(error)) {
+      throw new ServerUnavailableError('Could not reach the control server.', { cause: error });
+    }
+    throw error;
+  }
+  if (res.status === 200) {
+    return readNdjson(res.body);
+  }
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+  if (res.status === 404) {
+    throw new WatchRequestError(`The running tgcli server (${control.version ?? 'unknown version'}, pid ${control.pid ?? '?'}) predates \`messages watch\`; restart it with \`tgcli server restart\` and try again.`);
+  }
+  if (res.status === 400) {
+    throw new WatchRequestError(json?.error ?? 'The server refused the watch.');
+  }
+  throw new Error(json?.error ?? `Watch request failed (HTTP ${res.status})`);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -351,6 +398,7 @@ async function waitForExit(pid, timeoutMs = SERVER_STOP_TIMEOUT_MS) {
 }
 
 // Polls until a server that satisfies accept answers, or the start timeout ends.
+// Resolves to its ping, or null.
 async function waitForServer(storeDir, accept = () => true) {
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -527,6 +575,18 @@ export async function syncServerVersion(storeDir, { quiet } = {}) {
     await pingServer(storeDir);
   }
   return outcome;
+}
+
+// For a watch that lost its server. A watch outlives the CLI that started it: after
+// an upgrade in place, or a commit in a clone, the code on disk is newer than the
+// watch's, and versionTakeover would have the watch replace the server that runs it.
+// Two such watches would then stop each other's servers for good. So this takes
+// whatever server answers, gives whoever stopped the last one time to start the next
+// (starting one beside it would race it for the control port), and starts one only
+// when none comes. Resolves to the server's ping.
+export async function reconnectServer(storeDir, { quiet } = {}) {
+  const ping = (await pingServer(storeDir)) ?? (await waitForServer(storeDir));
+  return ping ?? ensureServer(storeDir, { quiet });
 }
 
 function describeServer(storeDir, control, ping, pid) {

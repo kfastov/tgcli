@@ -39,12 +39,15 @@ import {
   ensureServer,
   fetchServerStats,
   isManagedServer,
+  openMessageWatch,
   pingServer,
+  reconnectServer,
   restartServer,
   retryBackfill,
   stopServer,
   syncServerVersion,
 } from './core/control-client.js';
+import { compileWatchFilter, watchMessages } from './core/message-watch.js';
 import { appendServerLog, followServerLog, openServerLog, readServerLogTail } from './core/server-log.js';
 
 const CLI_PATH = fileURLToPath(import.meta.url);
@@ -79,6 +82,9 @@ const FEEDBACK_LAST_FILE = 'feedback-last.json';
 const FEEDBACK_COOLDOWN_MS = 60 * 1000;
 const FEEDBACK_DEFAULT_CHAT_ID = '@kfastov';
 const DEFAULT_SERVER_LOG_LINES = 100;
+// After Ctrl-C, how long `messages watch` waits for work in flight (a server start)
+// before it exits anyway.
+const WATCH_EXIT_GRACE_MS = 1000;
 
 const CLI_PROGRAM = buildProgram();
 
@@ -387,6 +393,13 @@ function buildProgram() {
     .option('--before <n>', 'Messages before')
     .option('--after <n>', 'Messages after')
     .action(withGlobalOptions((globalFlags, options) => runMessagesContext(globalFlags, options)));
+  messages
+    .command('watch')
+    .description('Print new messages as they arrive, until stopped')
+    .option('--chat <id|username>', 'Only these chats (repeat or comma-separate); all chats by default', collectList)
+    .option('--regex <pattern>', 'Only messages whose text matches (case-insensitive)')
+    .option('--case-sensitive', 'Match --regex case-sensitively')
+    .action(withGlobalOptions((globalFlags, options) => runMessagesWatch(globalFlags, options)));
 
   const send = program.command('send').description('Send text, photos, or files');
   send
@@ -3024,6 +3037,75 @@ async function runMessagesSearch(globalFlags, queryParts, options = {}) {
   }
 }
 
+// One line per message for `messages watch`; a channel's own posts name no sender.
+function formatWatchedMessage(message) {
+  const text = (message.text || '').replace(/\s+/g, ' ').trim()
+    || (message.media?.type ? `[${message.media.type}]` : '');
+  const chat = formatPeerHeaderLabel(message);
+  const sender = String(message.fromId) === String(message.channelId)
+    ? ''
+    : ` ${getMessageSenderLabel(message) || 'unknown'}`;
+  return `${message.date ?? ''} ${chat}${sender} #${message.messageId}: ${text}`;
+}
+
+// Streams new messages from the server until Ctrl-C, SIGTERM, --timeout or a closed
+// stdout. With --json each message is one line of JSON, shaped like a `messages list`
+// item. Losing the server and reconnecting is reported on stderr.
+async function runMessagesWatch(globalFlags, options = {}) {
+  const chats = parseListValues(options.chat);
+  const regex = options.regex ?? null;
+  const caseInsensitive = !options.caseSensitive;
+  // A bad pattern fails here, before a server is started for it.
+  compileWatchFilter({ regex, caseInsensitive });
+  const storeDir = resolveStoreDir();
+  const { quiet } = globalFlags;
+
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  const onSignal = () => {
+    stop();
+    // A server start in flight would keep the process up until it is done.
+    setTimeout(() => process.exit(process.exitCode ?? 0), WATCH_EXIT_GRACE_MS).unref();
+  };
+  const onStdoutError = (error) => {
+    if (error?.code !== 'EPIPE') {
+      throw error;
+    }
+    stop();
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  process.stdout.on('error', onStdoutError);
+  const timer = globalFlags.timeoutMs ? setTimeout(stop, globalFlags.timeoutMs) : null;
+  const render = globalFlags.json ? (message) => JSON.stringify(message) : formatWatchedMessage;
+
+  try {
+    await watchMessages({
+      chats,
+      regex,
+      caseInsensitive,
+      signal: controller.signal,
+      prepare: ({ reconnecting }) => (reconnecting ? reconnectServer : ensureServer)(storeDir, { quiet }),
+      connect: (args) => openMessageWatch(storeDir, args),
+      onReady: (ready) => {
+        const scope = ready.chats?.length ? `chat${ready.chats.length === 1 ? '' : 's'} ${ready.chats.join(', ')}` : 'all chats';
+        writeProgress(globalFlags, `Watching ${scope} for new messages (tgcli server pid ${ready.pid}). Ctrl-C to stop.`);
+      },
+      onNotice: (line) => writeProgress(globalFlags, line),
+      onMessage: (message) => {
+        process.stdout.write(`${render(message)}\n`);
+      },
+    });
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    process.stdout.off('error', onStdoutError);
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 async function runMessagesShow(globalFlags, options = {}) {
   if (!options.chat) {
     throw new Error('--chat is required');
@@ -4022,6 +4104,7 @@ export {
   DEFAULT_SEND_TIMEOUT_MS,
   formatFeedbackMessage,
   formatSendTimeoutMessage,
+  formatWatchedMessage,
   getFeedbackCooldownRemainingSeconds,
   isCliEntrypoint,
   main,

@@ -46,7 +46,7 @@ tgcli sync           Archive backfill and realtime sync
 tgcli server         Run background sync service (MCP optional); stop, restart, logs
 tgcli service        Install/start/stop/status/logs for background service
 tgcli channels       List/search channels
-tgcli messages       List/search messages
+tgcli messages       List/search messages, watch new ones
 tgcli send           Send text or files
 tgcli media          Download media
 tgcli topics         Forum topics
@@ -62,6 +62,22 @@ Commands run through `tgcli server`, which the CLI starts on demand. After an up
 Use `tgcli [command] --help` for details. Add `--json` for machine-readable output.
 
 Once a day tgcli checks npm for a newer release in the background and, at a terminal, prints one line on stderr with the upgrade command (`brew update && brew upgrade tgcli` or `npm i -g @kfastov/tgcli`). Set `TGCLI_NO_UPDATE_CHECK=1` to turn it off; see [docs/cli.md](docs/cli.md#update-notice).
+
+## Watching new messages
+
+`tgcli messages watch` prints each new message the moment it arrives, until you stop it with Ctrl-C or SIGTERM:
+
+```bash
+tgcli messages watch                                    # every chat
+tgcli messages watch --chat @channel --chat -1001234567890
+tgcli --json messages watch --chat @channel --regex 'keyboard|клав'
+```
+
+- `--chat` takes ids or usernames, repeated or comma-separated. Without it, every chat the account gets messages in.
+- `--regex` keeps the messages whose text matches, case-insensitively unless you add `--case-sensitive`.
+- With `--json` each message is one line of JSON, written as it arrives, with the fields of a `messages list --json` item: `channelId`, `messageId`, `date`, `fromId`, `fromUsername`, `fromDisplayName`, `text`, `media`, `topicId` and the rest. Status lines go to stderr.
+
+The server does the listening and is started if it is not running. When it restarts, the watch says so on stderr and reconnects; a message that arrives while it does comes through if the new server gets it when it catches up with Telegram. Edits and deletions are not shown. `messages watch` does not change what is archived; `channels watch` does.
 
 ## MCP (optional)
 

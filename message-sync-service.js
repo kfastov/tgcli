@@ -636,6 +636,8 @@ export default class MessageSyncService {
     this.recheckingMessages = false;
     this.realtimeActive = false;
     this.realtimeHandlers = null;
+    // Listeners onNewMessage adds, for `tgcli messages watch`.
+    this.newMessageListeners = new Set();
     this.unsubscribeChannelTooLong = null;
     this.unsubscribeClientReplaced = null;
     // Channels whose gap failed, as { attempts, retryAt }. The gap stays recorded, and
@@ -2926,7 +2928,11 @@ export default class MessageSyncService {
     }
 
     const newMessageHandler = (message) => {
-      this._handleIncomingMessage(message, { isEdit: false });
+      try {
+        this._handleIncomingMessage(message, { isEdit: false });
+      } finally {
+        this._notifyNewMessage(message);
+      }
     };
     const editMessageHandler = (message) => {
       this._handleIncomingMessage(message, { isEdit: true });
@@ -2959,6 +2965,24 @@ export default class MessageSyncService {
     });
 
     this.realtimeActive = true;
+  }
+
+  // Hears every new message the realtime handlers get, after the archive has it, in
+  // synced chats and the rest alike. Returns the function that stops listening.
+  onNewMessage(listener) {
+    this.newMessageListeners.add(listener);
+    return () => this.newMessageListeners.delete(listener);
+  }
+
+  // A listener that throws must not keep the message from the others.
+  _notifyNewMessage(message) {
+    for (const listener of this.newMessageListeners) {
+      try {
+        listener(message);
+      } catch (error) {
+        console.error(`[watch] A listener failed on message ${message?.id} in chat ${message?.chat?.id}: ${error?.message ?? error}`);
+      }
+    }
   }
 
   _attachRealtimeHandlers() {
