@@ -379,7 +379,7 @@ export async function watchMessages({
           failures = 0;
           watchedChats = Array.isArray(event.chats) ? event.chats : watchedChats;
           if (connected) {
-            onNotice(`Reconnected to tgcli server (pid ${event.pid ?? '?'}).`);
+            onNotice(`Reconnected to tgcli server${event.version ? ` ${event.version}` : ''} (pid ${event.pid ?? '?'}).`);
           } else {
             onReady(event);
           }

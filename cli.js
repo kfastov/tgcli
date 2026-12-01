@@ -41,11 +41,11 @@ import {
   isManagedServer,
   openMessageWatch,
   pingServer,
+  reconnectServer,
   restartServer,
   retryBackfill,
   stopServer,
   syncServerVersion,
-  waitForServer,
 } from './core/control-client.js';
 import { compileWatchFilter, watchMessages } from './core/message-watch.js';
 import { appendServerLog, followServerLog, openServerLog, readServerLogTail } from './core/server-log.js';
@@ -3085,14 +3085,7 @@ async function runMessagesWatch(globalFlags, options = {}) {
       regex,
       caseInsensitive,
       signal: controller.signal,
-      prepare: async ({ reconnecting }) => {
-        // Whoever stopped the server may be starting the next one, and starting one
-        // beside it would race it for the control port.
-        if (reconnecting && !(await pingServer(storeDir))) {
-          await waitForServer(storeDir);
-        }
-        return ensureServer(storeDir, { quiet });
-      },
+      prepare: ({ reconnecting }) => (reconnecting ? reconnectServer : ensureServer)(storeDir, { quiet }),
       connect: (args) => openMessageWatch(storeDir, args),
       onReady: (ready) => {
         const scope = ready.chats?.length ? `chat${ready.chats.length === 1 ? '' : 's'} ${ready.chats.join(', ')}` : 'all chats';

@@ -399,7 +399,7 @@ async function waitForExit(pid, timeoutMs = SERVER_STOP_TIMEOUT_MS) {
 
 // Polls until a server that satisfies accept answers, or the start timeout ends.
 // Resolves to its ping, or null.
-export async function waitForServer(storeDir, accept = () => true) {
+async function waitForServer(storeDir, accept = () => true) {
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await sleep(SERVER_POLL_INTERVAL_MS);
@@ -575,6 +575,18 @@ export async function syncServerVersion(storeDir, { quiet } = {}) {
     await pingServer(storeDir);
   }
   return outcome;
+}
+
+// For a watch that lost its server. A watch outlives the CLI that started it: after
+// an upgrade in place, or a commit in a clone, the code on disk is newer than the
+// watch's, and versionTakeover would have the watch replace the server that runs it.
+// Two such watches would then stop each other's servers for good. So this takes
+// whatever server answers, gives whoever stopped the last one time to start the next
+// (starting one beside it would race it for the control port), and starts one only
+// when none comes. Resolves to the server's ping.
+export async function reconnectServer(storeDir, { quiet } = {}) {
+  const ping = (await pingServer(storeDir)) ?? (await waitForServer(storeDir));
+  return ping ?? ensureServer(storeDir, { quiet });
 }
 
 function describeServer(storeDir, control, ping, pid) {

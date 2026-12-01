@@ -552,7 +552,7 @@ describe('watchMessages', () => {
     const { done, seen } = runWatch({
       connects: [
         stream([ready(), posted(1), { type: 'heartbeat' }, posted(2), { type: 'end', reason: 'shutting down' }]),
-        stream([ready({ pid: 5151 }), posted(2), posted(3)]),
+        stream([ready({ pid: 5151, version: SERVER_VERSION }), posted(2), posted(3)]),
       ],
     });
     await done;
@@ -564,7 +564,7 @@ describe('watchMessages', () => {
     expect(seen.prepareArgs.map((args) => args.reconnecting)).toEqual([false, true, true]);
     expect(seen.notices.slice(0, 2)).toEqual([
       'Lost the connection to tgcli server (the server ended the stream: shutting down); reconnecting in 1s.',
-      'Reconnected to tgcli server (pid 5151).',
+      'Reconnected to tgcli server 9.9.9 (pid 5151).',
     ]);
   });
 
