@@ -13,6 +13,7 @@ Use this skill when the user:
 - Wants to read or search Telegram messages
 - Needs recent updates or an inbox-style view of chats
 - Asks to send a Telegram message or file
+- Wants to edit or delete a message they sent
 - Wants to download media or files from Telegram
 - Wants to look up channels, groups, or contacts
 - Needs archive/backfill sync for a chat
@@ -55,6 +56,8 @@ tgcli send file --to @channel --file ./report.pdf --caption "FYI"
 ### Writing
 ```bash
 tgcli send text --to @username --message "Hello"
+tgcli messages edit --chat @username --id 123 --message "Hello again"
+tgcli messages delete --chat @username --id 123 --id 124   # --for-me keeps it for the other side
 ```
 
 ### Backfill & Service

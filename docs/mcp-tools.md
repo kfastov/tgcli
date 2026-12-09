@@ -204,6 +204,32 @@ CLI: `tgcli send file` · not destructive
 | `retryBackoff` | non-empty text | no |  | Retry backoff in ms or strategy: constant\|linear\|exponential |
 | `timeoutMs` | a non-negative integer | no |  | Give up on the send after this many milliseconds (0: never) |
 
+## messagesEdit
+
+Edits the text of a message sent by this account and updates its archived copy.
+
+CLI: `tgcli messages edit` · destructive, idempotent
+
+| Param | Takes | Required | Default | Description |
+|---|---|---|---|---|
+| `channelId` | a chat id or username | yes |  | Chat ID or username |
+| `messageId` | a positive integer | yes |  | ID of the message to edit |
+| `text` | non-empty text | yes |  | New message text |
+| `parseMode` | one of: markdown, html, none | no |  | Parse mode for the new text |
+| `noPreview` | true or false | no |  | Disable the link preview |
+
+## messagesDelete
+
+Deletes messages and removes them from the archive. Deletes for everyone unless revoke is false, which only applies to private chats and basic groups; channels and supergroups always delete for everyone.
+
+CLI: `tgcli messages delete` · destructive, idempotent
+
+| Param | Takes | Required | Default | Description |
+|---|---|---|---|---|
+| `channelId` | a chat id or username | yes |  | Chat ID or username |
+| `messageIds` | a list of integers | yes |  | IDs of the messages to delete |
+| `revoke` | true or false | no | `true` | Delete for everyone (false: only for this account, in private chats and basic groups) |
+
 ## mediaDownload
 
 Downloads the media of a message to a file on the machine the server runs on, replacing a file already at that path.

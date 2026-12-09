@@ -3,6 +3,7 @@
 import { CHANNEL_OPERATIONS } from './channels.js';
 import { MESSAGE_OPERATIONS } from './messages.js';
 import { SEND_OPERATIONS } from './send.js';
+import { MESSAGE_EDIT_OPERATIONS } from './message-edits.js';
 import { MEDIA_OPERATIONS } from './media.js';
 import { TOPIC_OPERATIONS } from './topics.js';
 import { TAG_OPERATIONS } from './tags.js';
@@ -16,6 +17,7 @@ export const OPERATION_LIST = Object.freeze([
   ...CHANNEL_OPERATIONS,
   ...MESSAGE_OPERATIONS,
   ...SEND_OPERATIONS,
+  ...MESSAGE_EDIT_OPERATIONS,
   ...MEDIA_OPERATIONS,
   ...TOPIC_OPERATIONS,
   ...TAG_OPERATIONS,
@@ -32,7 +34,7 @@ export const OPERATIONS = Object.freeze(Object.fromEntries(OPERATION_LIST.map((o
 // Help for the CLI command groups operations live under.
 export const COMMAND_GROUPS = Object.freeze({
   channels: 'Channel discovery and settings',
-  messages: 'List and search messages',
+  messages: 'List, search, edit and delete messages',
   send: 'Send text, photos, or files',
   media: 'Download media',
   topics: 'Forum topics',

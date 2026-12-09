@@ -1,6 +1,6 @@
 import { TelegramClient as MtCuteClient } from '@mtcute/node';
 import { InputMedia, Message, MtPeerNotFoundError, PeersIndex, networkMiddlewares } from '@mtcute/core';
-import { randomLong, toggleChannelIdMark } from '@mtcute/core/utils.js';
+import { getMarkedPeerId, randomLong, toggleChannelIdMark } from '@mtcute/core/utils.js';
 import { html } from '@mtcute/html-parser';
 import { md } from '@mtcute/markdown-parser';
 import QRCode from 'qrcode';
@@ -1273,6 +1273,72 @@ class TelegramClient {
     const sent = await this.client.sendText(peerRef, inputText, params);
     options.onSent?.(sent);
     return sent.isScheduled ? { messageId: sent.id, scheduled: true } : { messageId: sent.id };
+  }
+
+  // Edits the text of a message this account sent. `onEdited` gets the edited
+  // message so the caller can refresh its archived copy: mtcute keeps a client's
+  // own edits out of onEditMessage, like its own sends.
+  async editTextMessage(channelId, messageId, text, options = {}) {
+    await this.ensureLogin();
+    const msgId = Number(messageId);
+    if (!Number.isInteger(msgId) || msgId <= 0) {
+      throw new Error('messageId must be a positive integer');
+    }
+    const messageText = typeof text === 'string' ? text : String(text ?? '');
+    if (!messageText.trim()) {
+      throw new Error('Message text cannot be empty.');
+    }
+    const parseMode = normalizeParseMode(options.parseMode);
+    const inputText = applyParseMode(messageText, parseMode);
+    const peerRef = normalizeChannelId(channelId);
+    const params = { chatId: peerRef, message: msgId, text: inputText };
+    if (options.noPreview) {
+      params.disableWebPreview = true;
+    }
+    const edited = await this.client.editMessage(params);
+    options.onEdited?.(edited);
+    return {
+      channelId: edited?.chat?.id !== undefined ? String(edited.chat.id) : String(channelId),
+      messageId: edited?.id ?? msgId,
+      editDate: edited?.editDate instanceof Date ? edited.editDate.toISOString() : null,
+    };
+  }
+
+  // Deletes messages by id. `revoke` (default true) deletes them for everyone in
+  // private chats and basic groups; channels and supergroups always delete for
+  // everyone. Returns the marked chat id the archive keys messages by.
+  async deleteMessages(channelId, messageIds, options = {}) {
+    await this.ensureLogin();
+    const ids = (Array.isArray(messageIds) ? messageIds : [messageIds]).map(Number);
+    if (!ids.length || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      throw new Error('messageIds must be positive integers');
+    }
+    const uniqueIds = [...new Set(ids)];
+    const revoke = options.revoke !== false;
+    const peerRef = normalizeChannelId(channelId);
+    const peer = await this.client.resolvePeer(peerRef);
+    // Resolved before deleting, so a failure here never follows a delete that went through.
+    const markedId = await this._markedIdOfResolvedPeer(peer, channelId);
+    await this.client.deleteMessagesById(peer, uniqueIds, { revoke });
+    return { channelId: markedId, messageIds: uniqueIds, revoke };
+  }
+
+  // The archive keys Saved Messages by the account's own user id, which
+  // inputPeerSelf does not carry.
+  async _markedIdOfResolvedPeer(peer, fallback) {
+    if (peer?._ === 'inputPeerSelf') {
+      const cachedSelfId = this.client.storage?.self?.getCached?.()?.userId;
+      if (cachedSelfId) {
+        return String(cachedSelfId);
+      }
+      const me = await this.client.getMe();
+      return String(me.id);
+    }
+    try {
+      return String(getMarkedPeerId(peer));
+    } catch {
+      return String(fallback);
+    }
   }
 
   async sendFileMessage(channelId, filePath, options = {}) {

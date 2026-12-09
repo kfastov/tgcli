@@ -4652,6 +4652,47 @@ export default class MessageSyncService {
     }
   }
 
+  // Refreshes the archived copy of a message this account edited. Own edits never
+  // reach onEditMessage, so the edit command reports them here.
+  archiveEditedMessage(message) {
+    const record = this._writeMessage(message, { isEdit: true });
+    if (!record) {
+      return false;
+    }
+    console.log(`[archive] Updated edited message ${record.message_id} in chat ${record.channel_id}.`);
+    return true;
+  }
+
+  // Drops messages this account deleted from the archive. Own deletes never reach
+  // onDeleteMessage, so the delete command reports them here. `channelId` is the
+  // marked chat id the archive keys messages by.
+  archiveDeletedMessages(channelId, messageIds) {
+    const ids = (messageIds ?? []).map(Number).filter((id) => Number.isInteger(id) && id > 0);
+    if (!ids.length) {
+      return 0;
+    }
+    const key = normalizeChannelKey(channelId);
+    const placeholders = ids.map(() => '?').join(', ');
+    let removed = 0;
+    const remove = this.db.transaction(() => {
+      removed = this.db.prepare(`
+        DELETE FROM messages
+        WHERE channel_id = ? AND message_id IN (${placeholders})
+      `).run(key, ...ids).changes;
+      for (const table of ['message_links', 'message_media', 'messages_to_recheck']) {
+        this.db.prepare(`
+          DELETE FROM ${table}
+          WHERE channel_id = ? AND message_id IN (${placeholders})
+        `).run(key, ...ids);
+      }
+    });
+    remove();
+    if (removed) {
+      console.log(`[archive] Removed ${removed} deleted message(s) from chat ${key}.`);
+    }
+    return removed;
+  }
+
   // Replaces a queued row with Telegram's full copy. This has to be an explicit
   // request: history goes through INSERT OR IGNORE and would never replace the row,
   // and sync stops reaching it once the next message moves the cursor. Runs apart
