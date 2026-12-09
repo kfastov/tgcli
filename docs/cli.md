@@ -275,6 +275,10 @@ Update available: tgcli 2.2.5 -> 2.3.0. Run `brew update && brew upgrade tgcli` 
 - messages search <query> [--chat] [--topic] [--source] [--after] [--before] [--before-id N] [--after-id N] [--tag] [--regex] [--limit]
 - messages show --chat <id> --id <msgId> [--source]
 - messages context --chat <id> --id <msgId> [--before N] [--after N] [--source]
+- messages edit --chat <id> --id <msgId> --message "..." [--parse-mode markdown|html|none] [--no-preview]
+  - Edits the text of a message sent by this account; the archived copy is updated too.
+- messages delete --chat <id> --id <msgId> [--id <msgId> ...] [--for-me]
+  - `--id` is repeatable and accepts comma-separated IDs. Deletes for everyone by default; `--for-me` keeps the messages for the other side in private chats and basic groups (channels and supergroups always delete for everyone). Deleted messages are removed from the archive.
 
 ### Pagination
 

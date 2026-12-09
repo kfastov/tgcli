@@ -226,3 +226,52 @@ describe('output', () => {
     expect(logged.at(-1)).toContain('no archived messages for 700000001');
   });
 });
+
+describe('messages edit and delete', () => {
+  it('sends the new text with its parse mode and no-preview flag', async () => {
+    invoke.mockResolvedValue({ channelId: '700000001', messageId: 3, editDate: null });
+    const call = await run('messages', 'edit', '--chat', '700000001', '--id', '3', '--message', '**hi**',
+      '--parse-mode', 'Markdown', '--no-preview');
+    expect(call).toMatchObject({
+      op: 'messagesEdit',
+      args: { channelId: '700000001', messageId: 3, text: '**hi**', parseMode: 'markdown', noPreview: true },
+    });
+    expect(logged).toEqual(['Edited message 3 in 700000001.']);
+  });
+
+  it('refuses blank new text without asking the server', async () => {
+    await run('messages', 'edit', '--chat', '700000001', '--id', '3', '--message', '   ');
+    expect(invoke).not.toHaveBeenCalled();
+    expect(stderr.join('')).toContain('--message is required');
+  });
+
+  it('gathers repeated and comma-separated ids and deletes for everyone by default', async () => {
+    invoke.mockResolvedValue({ channelId: '700000001', messageIds: [3, 4, 5], revoke: true });
+    const call = await run('messages', 'delete', '--chat', '700000001', '--id', '3,4', '--id', '5');
+    expect(call).toMatchObject({ op: 'messagesDelete', args: { channelId: '700000001', messageIds: [3, 4, 5], revoke: true } });
+    expect(logged).toEqual(['Deleted 3 messages (3, 4, 5) in 700000001.']);
+  });
+
+  it('deletes only for this account with --for-me', async () => {
+    invoke.mockResolvedValue({ channelId: '700000001', messageIds: [3], revoke: false });
+    const call = await run('messages', 'delete', '--chat', '700000001', '--id', '3', '--for-me');
+    expect(call.args.revoke).toBe(false);
+    expect(logged).toEqual(['Deleted 1 message (3) in 700000001 for yourself only.']);
+  });
+
+  it.each([
+    [['--id', '0'], '--id must be positive integers'],
+    [['--id', 'abc'], '--id'],
+    [[], '--id is required'],
+  ])('refuses bad ids %j without asking the server', async (ids, message) => {
+    await run('messages', 'delete', '--chat', '700000001', ...ids);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(stderr.join('')).toContain(message);
+  });
+
+  it('prints the archive warning on stderr', async () => {
+    invoke.mockResolvedValue({ channelId: '700000001', messageIds: [3], revoke: true, warning: 'Messages deleted but not removed from the archive: disk full' });
+    await run('messages', 'delete', '--chat', '700000001', '--id', '3');
+    expect(stderr.join('')).toContain('Warning: Messages deleted but not removed from the archive: disk full');
+  });
+});

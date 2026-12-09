@@ -46,7 +46,7 @@ tgcli sync           Archive backfill and realtime sync
 tgcli server         Run background sync service (MCP optional); stop, restart, logs
 tgcli service        Install/start/stop/status/logs for background service
 tgcli channels       List/search channels
-tgcli messages       List/search messages
+tgcli messages       List/search/edit/delete messages
 tgcli send           Send text or files
 tgcli media          Download media
 tgcli topics         Forum topics
