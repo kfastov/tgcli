@@ -9,6 +9,7 @@ import readline from 'readline';
 import { Command, Option } from 'commander';
 
 import { acquireStoreLock, acquireReadLock, readStoreLock } from './store-lock.js';
+import { formatMessageAction } from './core/message-action.js';
 import { loadConfig, normalizeConfig, saveConfig, validateConfig } from './core/config.js';
 import { createServices, createTelegramClient } from './core/services.js';
 import { withCommand, runWithTimeout, runOperation } from './core/command-context.js';
@@ -349,6 +350,7 @@ function buildProgram() {
     .option('--limit <n>', 'Limit results')
     .option('--before-id <id>', 'Only messages older than this message ID')
     .option('--after-id <id>', 'Only messages newer than this message ID')
+    .option('--include-service', 'Include service messages (calls, pins, chat changes) as an action field')
     .addOption(new Option('--offset-id <id>', 'Deprecated alias for --before-id').hideHelp())
     .action(withGlobalOptions((globalFlags, options) => runMessagesList(globalFlags, options)));
   messages
@@ -368,6 +370,7 @@ function buildProgram() {
     .option('--tag <tag>', 'Filter by tag', collectList)
     .option('--tags <tags>', 'Comma-separated tags')
     .option('--case-sensitive', 'Disable case-insensitive search')
+    .option('--include-service', 'Include service messages (calls, pins, chat changes) as an action field')
     .action(withGlobalOptions((globalFlags, queryParts, options) =>
       runMessagesSearch(globalFlags, queryParts, options),
     ));
@@ -377,6 +380,7 @@ function buildProgram() {
     .option('--chat <id|username>', 'Channel identifier')
     .option('--id <msgId>', 'Message id')
     .option('--source <source>', 'archive|live|both')
+    .option('--include-service', 'Include service messages (calls, pins, chat changes) as an action field')
     .action(withGlobalOptions((globalFlags, options) => runMessagesShow(globalFlags, options)));
   messages
     .command('context')
@@ -386,6 +390,7 @@ function buildProgram() {
     .option('--source <source>', 'archive|live|both')
     .option('--before <n>', 'Messages before')
     .option('--after <n>', 'Messages after')
+    .option('--include-service', 'Include service messages (calls, pins, chat changes) as an action field')
     .action(withGlobalOptions((globalFlags, options) => runMessagesContext(globalFlags, options)));
 
   const send = program.command('send').description('Send text, photos, or files');
@@ -2938,7 +2943,9 @@ function renderMessageGroups(messages, outputSource) {
     console.log(`Showing ${count} message${count === 1 ? '' : 's'} for ${label}:`);
     for (const message of group.messages) {
       const sender = getMessageSenderLabel(message) || 'unknown';
-      const text = (message.text || '').replace(/\s+/g, ' ').trim();
+      const action = formatMessageAction(message.action);
+      const body = (message.text || '').replace(/\s+/g, ' ').trim();
+      const text = action && body ? `${action} ${body}` : action || body;
       const prefix = outputSource === 'both' ? `[${message.source}] ` : '';
       console.log(`${prefix}${message.date ?? ''} ${sender} #${message.messageId}: ${text}`);
     }
@@ -2964,6 +2971,7 @@ async function runMessagesList(globalFlags, options = {}) {
       beforeId,
       afterId,
       limit: finalLimit,
+      includeService: Boolean(options.includeService),
     },
   });
   const { usedLiveFallback, ...payload } = result;
@@ -3008,6 +3016,7 @@ async function runMessagesSearch(globalFlags, queryParts, options = {}) {
       afterId,
       limit: finalLimit,
       caseInsensitive: !options.caseSensitive,
+      includeService: Boolean(options.includeService),
     },
   });
   const { usedLiveFallback, source, returned, messages } = result;
@@ -3034,7 +3043,12 @@ async function runMessagesShow(globalFlags, options = {}) {
   const messageId = parsePositiveInt(options.id, '--id');
   const result = await runOperation(globalFlags, {
     op: 'messagesGet',
-    args: { channelId: options.chat, messageId, source: options.source },
+    args: {
+      channelId: options.chat,
+      messageId,
+      source: options.source,
+      includeService: Boolean(options.includeService),
+    },
   });
   const { usedLiveFallback, source, message } = result;
   const payload = { source, message };
@@ -3066,6 +3080,7 @@ async function runMessagesContext(globalFlags, options = {}) {
       before: safeBefore,
       after: safeAfter,
       source: options.source,
+      includeService: Boolean(options.includeService),
     },
   });
   const { usedLiveFallback, source, target, before, after } = result;

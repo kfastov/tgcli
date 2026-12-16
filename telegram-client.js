@@ -14,6 +14,7 @@ import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { nodeReadableToFuman } from '@fuman/node';
 import { resolveStoreDir, resolveStorePaths } from './core/store.js';
+import { summarizeMessageAction } from './core/message-action.js';
 
 // How long a session Telegram confirmed is taken as logged in without asking again.
 const AUTH_CHECK_TTL_MS = 5 * 60 * 1000;
@@ -1684,6 +1685,12 @@ class TelegramClient {
     const senderPeerType = sender ? normalizePeerType(sender) : null;
     const senderIsBot = typeof sender?.isBot === 'boolean' ? sender.isBot : null;
     const mediaSummary = summarizeMedia(message.media);
+    let actionSummary = null;
+    try {
+      actionSummary = summarizeMessageAction(message.action, {
+        isOutgoing: typeof message.isOutgoing === 'boolean' ? message.isOutgoing : null,
+      });
+    } catch {}
 
     return {
       id,
@@ -1700,6 +1707,7 @@ class TelegramClient {
       peer_id: resolvedPeer?.id?.toString?.() ?? 'unknown',
       topic_id: topicId,
       media: mediaSummary,
+      action: actionSummary,
       raw: message.raw ?? null,
     };
   }

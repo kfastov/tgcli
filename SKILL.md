@@ -42,6 +42,7 @@ tgcli auth
 ```bash
 tgcli channels list --limit 20
 tgcli messages list --chat @username --limit 50
+tgcli messages list --chat @username --include-service --json   # calls, pins, chat changes as an action field
 tgcli messages search "query" --chat @channel --source archive
 tgcli topics list --chat @channel --limit 20
 ```

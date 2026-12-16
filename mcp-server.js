@@ -366,6 +366,10 @@ const messagesListSchema = {
     .optional()
     .describe("Latest ISO-8601 timestamp to include (optional)"),
   limit: z.number().int().positive().optional().describe("Maximum number of messages to return (default: 50)"),
+  includeService: z
+    .boolean()
+    .optional()
+    .describe("Include service messages (calls, pins, chat changes) as an action field (live source)"),
 };
 
 const messagesGetSchema = {
@@ -376,6 +380,10 @@ const messagesGetSchema = {
     .positive()
     .describe("Message ID"),
   source: messageSourceSchema,
+  includeService: z
+    .boolean()
+    .optional()
+    .describe("Include service messages (calls, pins, chat changes) as an action field (live source)"),
 };
 
 const messagesContextSchema = {
@@ -398,6 +406,10 @@ const messagesContextSchema = {
     .optional()
     .describe("Number of messages to include after the target (default: 20)"),
   source: messageSourceSchema,
+  includeService: z
+    .boolean()
+    .optional()
+    .describe("Include service messages (calls, pins, chat changes) as an action field (live source)"),
 };
 
 const messagesSearchSchema = {
@@ -428,6 +440,10 @@ const messagesSearchSchema = {
     .optional()
     .describe("Latest ISO-8601 timestamp to include (optional)"),
   limit: z.number().int().positive().optional().describe("Maximum number of matches to return (default: 100)"),
+  includeService: z
+    .boolean()
+    .optional()
+    .describe("Include service messages (calls, pins, chat changes) as an action field (live source)"),
   caseInsensitive: z
     .boolean({ invalid_type_error: "caseInsensitive must be a boolean" })
     .optional()
@@ -899,7 +915,7 @@ function createServerInstance() {
     "messagesList",
     "Lists messages from the archive or live Telegram API.",
     messagesListSchema,
-    async ({ channelId, topicId, source, fromDate, toDate, limit }) => {
+    async ({ channelId, topicId, source, fromDate, toDate, limit, includeService }) => {
       if ((source === "live" || source === "both") && !channelId) {
         throw new Error("channelId is required for live source.");
       }
@@ -911,6 +927,7 @@ function createServerInstance() {
         fromDate,
         toDate,
         limit: limit ?? 50,
+        includeService,
       });
 
       return {
@@ -936,9 +953,14 @@ function createServerInstance() {
     "messagesGet",
     "Fetches a specific message from the archive or live Telegram API.",
     messagesGetSchema,
-    async ({ channelId, messageId, source }) => {
+    async ({ channelId, messageId, source, includeService }) => {
       await ensureTelegramConnected();
-      const result = await OPERATIONS.messagesGet(warmServices, { channelId, messageId, source });
+      const result = await OPERATIONS.messagesGet(warmServices, {
+        channelId,
+        messageId,
+        source,
+        includeService,
+      });
 
       return {
         content: [
@@ -962,7 +984,7 @@ function createServerInstance() {
     "messagesContext",
     "Returns surrounding messages for a target message.",
     messagesContextSchema,
-    async ({ channelId, messageId, before, after, source }) => {
+    async ({ channelId, messageId, before, after, source, includeService }) => {
       await ensureTelegramConnected();
       const result = await OPERATIONS.messagesContext(warmServices, {
         channelId,
@@ -970,6 +992,7 @@ function createServerInstance() {
         before,
         after,
         source,
+        includeService,
       });
 
       return {
@@ -1009,6 +1032,7 @@ function createServerInstance() {
       toDate,
       limit,
       caseInsensitive,
+      includeService,
     }) => {
       const resolvedChannelIds = resolveChannelIds(channelIds, channelId);
       const resolvedTags = Array.isArray(tags) ? tags : (tag ? [tag] : null);
@@ -1024,6 +1048,7 @@ function createServerInstance() {
         toDate,
         limit: limit ?? 100,
         caseInsensitive,
+        includeService,
       });
 
       return {
