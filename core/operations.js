@@ -144,6 +144,7 @@ function formatLiveMessage(message, context) {
     urls: message.urls ?? null,
     media: message.media ?? null,
     topicId: message.topic_id ?? null,
+    ...(context.includeService ? { action: message.action ?? null } : {}),
   };
 }
 
@@ -363,6 +364,7 @@ async function messagesList(ctx, args = {}) {
   const limit = args.limit ?? 50;
   const beforeId = args.beforeId ?? null;
   const afterId = args.afterId ?? null;
+  const includeService = Boolean(args.includeService);
 
   let archivedResults = [];
   let liveResults = [];
@@ -387,6 +389,7 @@ async function messagesList(ctx, args = {}) {
           channelId: String(id),
           peerTitle: fetched.peerTitle,
           username: fetched.username,
+          includeService,
         }),
         source: 'live',
       })));
@@ -446,6 +449,7 @@ async function messagesSearch(ctx, args = {}) {
   const afterId = args.afterId ?? null;
   const caseInsensitive = args.caseInsensitive !== false;
   const query = args.query;
+  const includeService = Boolean(args.includeService);
 
   if (!query && !args.regex && tagList.length === 0) {
     throw new Error('Provide query, regex, or tag for messages search.');
@@ -500,6 +504,7 @@ async function messagesSearch(ctx, args = {}) {
           channelId: String(id),
           peerTitle: fetched.peerTitle,
           username: fetched.username,
+          includeService,
         }),
         source: 'live',
       })));
@@ -567,7 +572,11 @@ async function messagesGet(ctx, args = {}) {
     }
     const meta = await resolveLiveMetadata(ctx, channelId);
     return {
-      ...formatLiveMessage(live, { channelId: String(channelId), ...meta }),
+      ...formatLiveMessage(live, {
+        channelId: String(channelId),
+        ...meta,
+        includeService: Boolean(args.includeService),
+      }),
       source: 'live',
     };
   };
@@ -604,7 +613,11 @@ async function messagesContext(ctx, args = {}) {
     }
     const meta = await resolveLiveMetadata(ctx, channelId);
     const toLive = (message) => ({
-      ...formatLiveMessage(message, { channelId: String(channelId), ...meta }),
+      ...formatLiveMessage(message, {
+        channelId: String(channelId),
+        ...meta,
+        includeService: Boolean(args.includeService),
+      }),
       source: 'live',
     });
     return {
